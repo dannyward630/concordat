@@ -45,59 +45,63 @@ def test_short_stderr_limits_keep_a_recognizable_truncation_marker(limit: int) -
     assert result.endswith(b"!")
 
 
+@pytest.mark.parametrize(
+    ("setup_complete", "error", "returncode", "expected"),
+    [
+        (False, RuntimeError(), 0, True),
+        (True, KeyboardInterrupt(), 0, True),
+        (True, RuntimeError(), None, True),
+        (True, RuntimeError(), 0, False),
+    ],
+)
+def test_exception_cleanup_decision(
+    *,
+    setup_complete: bool,
+    error: BaseException,
+    returncode: int | None,
+    expected: bool,
+) -> None:
+    """Clean up partial startup, interruption, or an unfinished child."""
+    assert (
+        bounded_subprocess._needs_process_cleanup(
+            error, returncode, setup_complete=setup_complete
+        )
+        is expected
+    )
+
+
 @pytest.mark.skipif(os.name == "nt", reason="requires POSIX process groups")
+@pytest.mark.parametrize(
+    ("parent_lingers", "timeout"),
+    [(True, 1.0), (False, 0.5)],
+    ids=["live-parent", "exited-parent"],
+)
 def test_timeout_kills_a_descendant_that_keeps_the_pipes_open(
     tmp_path: pathlib.Path,
+    *,
+    parent_lingers: bool,
+    timeout: float,
 ) -> None:
-    """A timed-out child cannot leave a process alive through inherited pipes."""
+    """A descendant holding pipes open is stopped even if its parent exits."""
     descendant_pid_path = tmp_path / "descendant.pid"
     descendant_code = "import time; time.sleep(10)"
     code = (
         "import pathlib, subprocess, sys, time; "
         "descendant = subprocess.Popen([sys.executable, '-c', "
         f"{descendant_code!r}]); "
-        f"pathlib.Path({str(descendant_pid_path)!r}).write_text(str(descendant.pid)); "
-        "time.sleep(10)"
+        f"pathlib.Path({str(descendant_pid_path)!r}).write_text(str(descendant.pid))"
     )
+    if parent_lingers:
+        code += "; time.sleep(10)"
     started = time.monotonic()
 
     with pytest.raises(subprocess.TimeoutExpired):
         bounded_subprocess.run_bounded(
             [sys.executable, "-c", code],
-            timeout=1.0,
+            timeout=timeout,
         )
 
     assert time.monotonic() - started < 2.5
-    descendant_pid = int(descendant_pid_path.read_text())
-    deadline = time.monotonic() + 0.5
-    while time.monotonic() < deadline:
-        if not _process_is_running(descendant_pid):
-            break
-        time.sleep(0.01)
-
-    assert not _process_is_running(descendant_pid)
-
-
-@pytest.mark.skipif(os.name == "nt", reason="requires POSIX process groups")
-def test_timeout_kills_a_descendant_after_its_parent_exits(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A dead process-group leader does not stop cleanup of its descendants."""
-    descendant_pid_path = tmp_path / "orphaned-descendant.pid"
-    descendant_code = "import time; time.sleep(10)"
-    code = (
-        "import pathlib, subprocess, sys; "
-        "descendant = subprocess.Popen([sys.executable, '-c', "
-        f"{descendant_code!r}]); "
-        f"pathlib.Path({str(descendant_pid_path)!r}).write_text(str(descendant.pid))"
-    )
-
-    with pytest.raises(subprocess.TimeoutExpired):
-        bounded_subprocess.run_bounded(
-            [sys.executable, "-c", code],
-            timeout=0.5,
-        )
-
     descendant_pid = int(descendant_pid_path.read_text())
     deadline = time.monotonic() + 0.5
     while time.monotonic() < deadline and _process_is_running(descendant_pid):

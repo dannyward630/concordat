@@ -375,6 +375,20 @@ def _finish_process(state: _ProcessState) -> subprocess.CompletedProcess[str]:
     return _complete_process(state, timed_out=timed_out)
 
 
+def _needs_process_cleanup(
+    error: BaseException,
+    returncode: int | None,
+    *,
+    setup_complete: bool,
+) -> bool:
+    """Report whether an exceptional exit still requires process cleanup."""
+    if not setup_complete:
+        return True
+    if isinstance(error, KeyboardInterrupt):
+        return True
+    return returncode is None
+
+
 def run_bounded(
     args: typ.Sequence[str | pathlib.Path],
     *,
@@ -431,10 +445,8 @@ def run_bounded(
         setup_complete = True
         return _finish_process(state)
     except BaseException as error:
-        if (
-            not setup_complete
-            or isinstance(error, KeyboardInterrupt)
-            or process.returncode is None
+        if _needs_process_cleanup(
+            error, process.returncode, setup_complete=setup_complete
         ):
             _stop_readers_after_timeout(process, tuple(readers))
         raise

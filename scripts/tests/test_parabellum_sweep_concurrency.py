@@ -68,6 +68,27 @@ def _start_worker(
     return stack.enter_context(_worker_context(command, repo_root, temp_dir))
 
 
+def _wait_for_workers(temp_dirs: list[pathlib.Path], timeout: float = 5) -> None:
+    """Wait for each worker to signal readiness before releasing the barrier."""
+    deadline = time.monotonic() + timeout
+    while not all((temp_dir / "ready").exists() for temp_dir in temp_dirs):
+        if time.monotonic() >= deadline:
+            pytest.fail("sweep workers did not become ready")
+        time.sleep(0.01)
+
+
+def test_wait_for_workers_accepts_ready_workers(tmp_path: pathlib.Path) -> None:
+    """An already-ready worker need not wait at the barrier."""
+    (tmp_path / "ready").touch()
+    _wait_for_workers([tmp_path], timeout=0)
+
+
+def test_wait_for_workers_rejects_unready_workers(tmp_path: pathlib.Path) -> None:
+    """The barrier reports a worker that never signals readiness."""
+    with pytest.raises(pytest.fail.Exception, match="did not become ready"):
+        _wait_for_workers([tmp_path], timeout=0)
+
+
 def test_concurrent_sweeps_share_ledger_without_duplicate_audits(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -123,11 +144,7 @@ sweep.run_sweep(estate_path=estate_path, ledger_path=ledger_path)
         workers = [
             _start_worker(stack, command, repo_root, temp_dir) for temp_dir in temp_dirs
         ]
-        deadline = time.monotonic() + 5
-        while not all((temp_dir / "ready").exists() for temp_dir in temp_dirs):
-            if time.monotonic() >= deadline:
-                pytest.fail("sweep workers did not become ready")
-            time.sleep(0.01)
+        _wait_for_workers(temp_dirs)
         start_path.touch()
         output = [process.communicate(timeout=5) for process in workers]
 
