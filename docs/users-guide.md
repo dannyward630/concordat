@@ -2269,9 +2269,10 @@ remove the lock file while sweeps may be running.
 Commands run by the sweep and its rule runners retain at most 1 MiB from each
 output stream. If stdout exceeds the cap, the operation fails rather than
 parsing incomplete machine-readable output. Oversized stderr keeps its useful
-prefix and ends with a truncation marker. A command that reaches its timeout is
-stopped together with child processes that could otherwise keep its output
-pipes open.
+prefix and ends with a truncation marker. On timeout, cleanup targets the child
+process group; descendants that intentionally detach from that group are
+outside the containment guarantee. A detached descendant holding an output pipe
+open does not prevent the caller from receiving the timeout.
 
 ## Previewing and applying estate changes
 
