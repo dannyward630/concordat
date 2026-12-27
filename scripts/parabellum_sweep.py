@@ -576,12 +576,21 @@ def _release_file_lock(lock_file: typ.BinaryIO) -> None:
 @contextlib.contextmanager
 def _ledger_lock(ledger_path: pathlib.Path) -> typ.Iterator[None]:
     """Serialize sweep sessions that share the same canonical ledger path."""
-    lock_key = hashlib.sha256(str(ledger_path.resolve()).encode("utf-8")).hexdigest()
-    lock_dir = pathlib.Path(tempfile.gettempdir()) / "concordat-ledger-locks"
-    lock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    lock_path = lock_dir / f"{lock_key}.lock"
+    canonical_path = ledger_path.resolve()
+    canonical_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_key = hashlib.sha256(
+        os.fsencode(os.path.normcase(canonical_path.name))
+    ).hexdigest()
+    lock_path = canonical_path.parent / f".concordat-{lock_key}.lock"
 
-    with lock_path.open("a+b") as lock_file:
+    # Keep the lock beside the ledger so every account and TMPDIR setting
+    # resolves to the same inode. POSIX flock needs only read access locally.
+    if os.name == "nt":
+        lock_file = lock_path.open("a+b")
+    else:
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDONLY, 0o666)
+        lock_file = os.fdopen(lock_fd, "rb")
+    with lock_file:
         _acquire_file_lock(lock_file)
         try:
             yield

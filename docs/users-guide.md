@@ -2261,6 +2261,10 @@ were promoted to error severity.
 Two sweep commands using the same ledger run one at a time. The later command
 re-reads the ledger after the first finishes, so it skips repositories that
 were already audited. Commands using different ledger paths remain independent.
+The lock file lives beside the resolved ledger. For a shared ledger, ensure its
+users can access the lock file as well as the ledger; POSIX locks require read
+access on local file systems, whereas Windows requires write access. Do not
+remove the lock file while sweeps may be running.
 
 Commands run by the sweep and its rule runners retain at most 1 MiB from each
 output stream. If stdout exceeds the cap, the operation fails rather than

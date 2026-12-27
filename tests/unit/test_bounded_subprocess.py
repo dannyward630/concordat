@@ -170,3 +170,60 @@ def test_reader_start_failure_terminates_the_child(
     kill_tree.assert_called_once()
     (child,) = kill_tree.call_args.args
     assert child.returncode not in (None, 0)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX sessions")
+def test_detached_descendant_cannot_delay_timeout(tmp_path: pathlib.Path) -> None:
+    """A descendant outside the group cannot postpone delivery of the timeout."""
+    stop_path = tmp_path / "stop"
+    descendant_code = (
+        "import pathlib, time; "
+        f"stop = pathlib.Path({str(stop_path)!r}); "
+        "deadline = time.monotonic() + 4; "
+        "exec('while not stop.exists() and time.monotonic() < deadline:\\n"
+        "    time.sleep(0.02)')"
+    )
+    parent_code = (
+        "import subprocess, sys, time; "
+        "subprocess.Popen([sys.executable, '-c', "
+        f"{descendant_code!r}], start_new_session=True); "
+        "time.sleep(5)"
+    )
+    started = time.monotonic()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            bounded_subprocess.run_bounded(
+                [sys.executable, "-c", parent_code],
+                timeout=0.5,
+            )
+        assert time.monotonic() - started < 2
+    finally:
+        stop_path.touch()
+
+
+def test_interrupt_during_state_construction_terminates_child(
+    monkeypatch: pytest.MonkeyPatch,
+    mocker: MockerFixture,
+) -> None:
+    """Interruption before the wait must still stop and reap the child."""
+    start_process = mocker.spy(bounded_subprocess, "_start_process")
+
+    def interrupt(*_args: object) -> typ.NoReturn:
+        """Abort after both reader threads start."""
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(bounded_subprocess, "_ProcessState", interrupt)
+    started = time.monotonic()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            bounded_subprocess.run_bounded(
+                [sys.executable, "-c", "import time; time.sleep(4)"],
+                timeout=5,
+            )
+        assert time.monotonic() - started < 2
+        assert start_process.spy_return.poll() is not None
+    finally:
+        child = start_process.spy_return
+        if child is not None and child.poll() is None:
+            child.kill()
+            child.wait(timeout=2)

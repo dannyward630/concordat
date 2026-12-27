@@ -198,7 +198,10 @@ def _kill_process_tree(process: subprocess.Popen[bytes]) -> None:
 def _join_readers(readers: tuple[threading.Thread, ...], deadline: float) -> bool:
     """Join readers only within the remaining operation or cleanup budget."""
     for reader in readers:
-        reader.join(timeout=max(0.0, deadline - time.monotonic()))
+        # An interrupt during Thread.start may leave an unstarted reader.
+        if reader.ident is not None:
+            with contextlib.suppress(RuntimeError):
+                reader.join(timeout=max(0.0, deadline - time.monotonic()))
     return all(not reader.is_alive() for reader in readers)
 
 
@@ -209,15 +212,17 @@ def _capture_snapshot(capture: _PipeCapture) -> tuple[bytes, bool, tuple[OSError
 
 
 def _start_readers(
-    process: subprocess.Popen[bytes], limit_bytes: int
-) -> tuple[_PipeCapture, _PipeCapture, tuple[threading.Thread, ...]]:
-    """Start one draining thread for each child stream."""
+    process: subprocess.Popen[bytes],
+    limit_bytes: int,
+    readers: list[threading.Thread],
+) -> tuple[_PipeCapture, _PipeCapture]:
+    """Start one draining thread for each child stream, tracking ownership."""
     if process.stdout is None or process.stderr is None:
         raise RuntimeError
 
     stdout_capture = _PipeCapture()
     stderr_capture = _PipeCapture()
-    readers = (
+    pending_readers = (
         threading.Thread(
             target=_drain_pipe,
             args=(process.stdout, stdout_capture, limit_bytes),
@@ -229,31 +234,37 @@ def _start_readers(
             daemon=True,
         ),
     )
-    started: list[threading.Thread] = []
-    try:
-        for reader in readers:
+    for reader in pending_readers:
+        # Transfer ownership before start: an interrupt may arrive after the
+        # thread has started, but before Thread.start returns to this caller.
+        readers.append(reader)
+        try:
             reader.start()
-            started.append(reader)
-    except BaseException:
-        _kill_process_tree(process)
-        process.wait()
-        _join_readers(tuple(started), time.monotonic() + _READER_CLEANUP_SECONDS)
-        raise
-    return stdout_capture, stderr_capture, readers
+        except RuntimeError:
+            if reader.ident is None:
+                readers.pop()
+            raise
+    return stdout_capture, stderr_capture
+
+
+def _close_unowned_pipes(
+    process: subprocess.Popen[bytes],
+    readers: list[threading.Thread],
+) -> None:
+    """Close streams not transferred to a reader during startup."""
+    for pipe in (process.stdout, process.stderr)[len(readers) :]:
+        if pipe is not None:
+            pipe.close()
 
 
 def _wait_for_process(process: subprocess.Popen[bytes], deadline: float) -> bool:
-    """Wait only until *deadline*, killing the process group on expiry."""
+    """Wait only until *deadline*; report whether it expired."""
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-        _kill_process_tree(process)
-        process.wait()
         return True
     try:
         process.wait(timeout=remaining)
     except subprocess.TimeoutExpired:
-        _kill_process_tree(process)
-        process.wait()
         return True
     return False
 
@@ -264,7 +275,8 @@ def _stop_readers_after_timeout(
 ) -> None:
     """Kill descendants and give pipe readers a short bounded cleanup window."""
     _kill_process_tree(process)
-    process.wait()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=_TREE_KILL_TIMEOUT_SECONDS)
     _join_readers(readers, time.monotonic() + _READER_CLEANUP_SECONDS)
 
 
@@ -376,7 +388,8 @@ def run_bounded(
     child is fully drained and waited for, then :class:`OutputLimitExceededError`
     is raised. Stderr is diagnostic text, so its prefix is retained with an
     explicit truncation marker. A timeout raises ``TimeoutExpired`` with only
-    the bounded output captured before termination.
+    the bounded output captured before termination. Interruptions stop the
+    child process tree and bound pipe-reader cleanup before propagating.
 
     Returns
     -------
@@ -385,8 +398,6 @@ def run_bounded(
 
     Raises
     ------
-    KeyboardInterrupt
-        After stopping the child process tree and bounding pipe-reader cleanup.
     ValueError
         If the per-stream byte limit is not positive. The adapter also raises
         ``RuntimeError`` when the pipes cannot be created,
@@ -397,9 +408,15 @@ def run_bounded(
         raise ValueError
 
     deadline = time.monotonic() + timeout
-    with _start_process(args, cwd) as process:
-        stdout_capture, stderr_capture, readers = _start_readers(
-            process, max_bytes_per_stream
+    # Popen's context manager closes both buffered pipes synchronously.
+    # Detached descendants may hold them open while a reader owns the buffer,
+    # so only the reader may close a pipe once ownership has been transferred.
+    process = _start_process(args, cwd)
+    readers: list[threading.Thread] = []
+    setup_complete = False
+    try:
+        stdout_capture, stderr_capture = _start_readers(
+            process, max_bytes_per_stream, readers
         )
         state = _ProcessState(
             process,
@@ -408,11 +425,18 @@ def run_bounded(
             max_bytes_per_stream,
             stdout_capture,
             stderr_capture,
-            readers,
+            tuple(readers),
             deadline,
         )
-        try:
-            return _finish_process(state)
-        except KeyboardInterrupt:
-            _stop_readers_after_timeout(process, readers)
-            raise
+        setup_complete = True
+        return _finish_process(state)
+    except BaseException as error:
+        if (
+            not setup_complete
+            or isinstance(error, KeyboardInterrupt)
+            or process.returncode is None
+        ):
+            _stop_readers_after_timeout(process, tuple(readers))
+        raise
+    finally:
+        _close_unowned_pipes(process, readers)

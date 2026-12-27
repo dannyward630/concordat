@@ -1962,7 +1962,9 @@ retains at most 1 MiB from each stream, and gives the command a 300-second
 timeout (`GIT_TIMEOUT`). It rejects stdout overflow because Git output is
 machine-readable, and marks truncated stderr while preserving its diagnostic
 prefix. A timeout stops the child process group, including descendants that
-could otherwise keep the pipes open. Every call site supplies an `operation` and
+could otherwise keep the pipes open. An intentionally detached descendant is
+outside the containment guarantee, but cannot prolong the caller's cleanup by
+keeping a reader blocked. Every call site supplies an `operation` and
 `resource` for the resulting `OperationalRuleError` if the command is missing,
 times out, exceeds the output cap, or exits non-zero. Conftest and makeutil use
 the same adapter with their own timeout and error context. Two call sites build
