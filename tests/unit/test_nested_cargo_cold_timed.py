@@ -138,6 +138,46 @@ def test_a_warmed_compile_is_not_reported(tmp_path: pathlib.Path) -> None:
     assert bounded == [], f"a warm compile must not be reported, got {bounded}"
 
 
+@pytest.mark.parametrize(
+    ("prepared", "expected"),
+    [(0, 1), (1, 1), (2, 0)],
+    ids=["neither-prepared", "only-one-prepared", "both-prepared"],
+)
+def test_a_shared_compile_uses_each_importing_targets_preparation(
+    tmp_path: pathlib.Path, prepared: int, expected: int
+) -> None:
+    """Every importing target must prepare a shared module's compile."""
+    sources = {
+        f"tests/{target}.rs": "mod common;\n" + (GATE if index < prepared else "")
+        for index, target in enumerate(("first", "second"))
+    }
+    sources["tests/common/mod.rs"] = LIMIT + COMPILE
+
+    bounded = _envelope(tmp_path, sources)["bounded"]
+
+    assert len(bounded) == expected, f"unexpected shared warnings: {bounded}"
+    assert all(fact["path"] == "tests/common/mod.rs" for fact in bounded), (
+        f"the limit is in the shared module: {bounded}"
+    )
+
+
+def test_a_shared_limit_is_matched_to_its_importers_compile(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A compile in a test target can run under its shared module's limit."""
+    bounded = _envelope(
+        tmp_path,
+        {
+            "tests/rebuild.rs": "mod common;\n" + COMPILE,
+            "tests/common/mod.rs": LIMIT,
+        },
+    )["bounded"]
+
+    assert bounded == [
+        {"path": "tests/common/mod.rs", "line": 1, "compiles_in": "tests/rebuild.rs"}
+    ], f"expected the shared limit on the importing target, got {bounded}"
+
+
 def test_a_forced_rebuild_is_reported_despite_the_gate(
     tmp_path: pathlib.Path,
 ) -> None:

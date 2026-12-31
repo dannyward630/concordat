@@ -79,11 +79,13 @@ recorded in `docs/roadmap.md` (DF12-109).
   compiling.
 
 The skip is decided per test target: the gate call or preparation test must be
-in the target that compiles. A gate elsewhere in the crate covers nothing. The
-reader cannot tell which builds a preparation makes, so a compile that the
-target's preparation leaves out is not reported. rstest-bdd's `prelude_fixture`
-is one: its preparation skips the compile-fail fixture, whose own targets are
-then compiled inside the limit.
+in the target that compiles. A gate elsewhere in the crate covers nothing.
+Shared modules are checked in each target that imports them. A fixed limit is
+reported once if any of those targets can still compile inside it. The reader
+cannot tell which builds a preparation makes, so a compile that the target's
+preparation leaves out is not reported. rstest-bdd's `prelude_fixture` is one:
+its preparation skips the compile-fail fixture, whose own targets are then
+compiled inside the limit.
 
 Reading text has further limits, accepted because NC-015 only ever warns:
 
@@ -93,8 +95,9 @@ Reading text has further limits, accepted because NC-015 only ever warns:
   `.env("CARGO_TARGET_DIR", ..)` override may name the prepared folder;
 - functions are matched by name within one file, so two inline modules that
   define the same name are read as one function;
-- a test target is taken from the path (`tests/<stem>`), not from its `mod`
-  imports, so a module shared from `tests/common` is judged on its own;
+- the reader follows `mod` declarations and groups files with no known
+  importing target by their `tests/<stem>` path. It does not expand macros such
+  as `include!`.
 - `cargo metadata` or `current_exe` anywhere in a function excuses every child
   that function runs; and
 - another program's argument is discounted only when its command is built with

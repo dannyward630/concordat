@@ -3215,7 +3215,10 @@ package has NC-015. In leynos/rstest-bdd#1072 a test removed `CARGO_TARGET_DIR`
 from a child that builds, leaving the prepared folder; NC-010 reports that as
 indeterminate, because the reader cannot show the child compiles. In
 leynos/rstest-bdd#1087 a compile ran under a fixed limit that also counted the
-wait for a compile slot; NC-015 warns, and never proposes a longer limit.
+wait for a compile slot; NC-015 warns, and never proposes a longer limit. The
+bounded reader uses the spawn reader's module membership to match commands and
+limits inside each importing target. It emits one fact per limit after checking
+preparation independently for each target.
 
 NC-010 is a declaration rule, not a cold-build detector. A text scan cannot
 know what an earlier step left in a target directory, so asking "is it cold?"

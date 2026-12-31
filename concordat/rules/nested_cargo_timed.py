@@ -367,14 +367,26 @@ def _target_limits(
 
 
 def bounded_compiles(
-    sources: cabc.Sequence[RustSource], gates: Gates
+    sources: cabc.Sequence[RustSource],
+    gates: Gates,
+    reached_by: cabc.Mapping[str, list[str]],
 ) -> list[BoundedFact]:
     """Return the fixed limits of test targets that run a compiling command.
 
     The command and the limit often sit in different modules of one test
-    target, so they are matched per target. A preparation module or constant
-    is where a long compile belongs, and is left out, as is a target whose
-    preparation leaves the compile warm.
+    target, so they are matched per target. A shared module contributes to
+    every target that imports it, each with its own preparation. A preparation
+    module or constant is where a long compile belongs, and is left out, as is
+    a target whose preparation leaves the compile warm.
+
+    Parameters
+    ----------
+    sources:
+        The decoded Rust sources.
+    gates:
+        The configured gate and preparation-test names.
+    reached_by:
+        The test targets whose module trees include each source.
 
     Returns
     -------
@@ -385,9 +397,22 @@ def bounded_compiles(
     for source in sources:
         path = source.relative.as_posix()
         if TEST_PATH.search(path):
-            groups.setdefault(_group(path), []).append(source)
+            owners = reached_by.get(path)
+            target_names = (
+                {_group(owner) for owner in owners} if owners else {_group(path)}
+            )
+            for target in sorted(target_names):
+                groups.setdefault(target, []).append(source)
     limits = (_target_limits(members, gates) for members in groups.values())
-    return sorted(
+    ordered = sorted(
         itertools.chain.from_iterable(limits),
-        key=operator.itemgetter("path", "line"),
+        key=operator.itemgetter("path", "line", "compiles_in"),
     )
+    # Several cold targets can see the same limit. One warning at its source
+    # line is enough, with a stable example of a command that compiles there.
+    return [
+        next(same_limit)
+        for _, same_limit in itertools.groupby(
+            ordered, operator.itemgetter("path", "line")
+        )
+    ]

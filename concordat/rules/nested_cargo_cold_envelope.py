@@ -194,6 +194,6 @@ def build_nested_cargo_cold_envelope(
         "detached": detached_tests(
             sources, preparation.gates, preparation.crates, declaring
         ),
-        "bounded": bounded_compiles(sources, preparation.gates),
+        "bounded": bounded_compiles(sources, preparation.gates, evidence.reached_by),
         "problems": sorted(set(problems)),
     }
