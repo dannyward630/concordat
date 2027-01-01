@@ -25,6 +25,8 @@ from .codescene_coverage_envelope import (
     ENVELOPE_KIND as COVERAGE_ENVELOPE_KIND,
 )
 from .codescene_coverage_envelope import CoverageEnvelope
+from .consumer_envelope import ENVELOPE_KIND as CONSUMER_ENVELOPE_KIND
+from .consumer_envelope import ConsumerEnvelope, build_consumer_envelope
 from .dependabot_envelope import ENVELOPE_KIND as DEPENDABOT_ENVELOPE_KIND
 from .dependabot_envelope import DependabotEnvelope
 from .dependency_family_envelope import ENVELOPE_KIND as FAMILY_ENVELOPE_KIND
@@ -71,6 +73,11 @@ from .markdown_envelope import (
     with_action_pins,
 )
 from .markdown_envelope import ENVELOPE_KIND as MARKDOWN_ENVELOPE_KIND
+from .mutation_testing_envelope import ENVELOPE_KIND as MUTATION_ENVELOPE_KIND
+from .mutation_testing_envelope import (
+    MutationTestingEnvelope,
+    build_mutation_testing_envelope,
+)
 from .nested_cargo_registry import BY_KIND as NESTED_CARGO_BY_KIND
 from .nested_cargo_registry import BY_PACKAGE as NESTED_CARGO_BY_PACKAGE
 from .nested_cargo_registry import NestedCargoEnvelope
@@ -171,12 +178,14 @@ type RuleEnvelope = (
     | ToolchainPolicyEnvelope
     | YamlLintEnvelope
     | ProverToolingEnvelope
+    | ConsumerEnvelope
     | PrRunCancellationEnvelope
     | GateScopeEnvelope
     | LintTablesEnvelope
     | LintCoverageEnvelope
     | WhitakerExclusionsEnvelope
     | ParallelismEnvelope
+    | MutationTestingEnvelope
 )
 type EnvelopeResolver = cabc.Callable[[str, pathlib.Path], RuleEnvelope]
 
@@ -315,6 +324,23 @@ def _toolchain_policy_envelope(
     return build_toolchain_policy_envelope(checkout, parameters, today=today_provider())
 
 
+def _consumer_envelope(
+    checkout: pathlib.Path,
+    _parameters: cabc.Mapping[str, object] | None = None,
+) -> ConsumerEnvelope:
+    """Build the consumer envelope, dated by `today_provider`.
+
+    The clause list an exception may name is a policy decision and reaches
+    Conftest through `data.parameters`, so the builder does not read it.
+
+    Returns
+    -------
+    ConsumerEnvelope
+        The `policy-input/rust-consumer-compatibility` document for *checkout*.
+    """
+    return build_consumer_envelope(checkout, today=today_provider())
+
+
 def _spelling_envelope(
     checkout: pathlib.Path,
     parameters: cabc.Mapping[str, object] | None = None,
@@ -446,6 +472,8 @@ PACKAGE_ENVELOPE_BUILDERS: typ.Final = types.MappingProxyType({
     "gate-lint-coverage": _lint_coverage_envelope,
     "whitaker-exclusions": build_whitaker_exclusions_envelope,
     "test-parallelism": _test_parallelism_envelope,
+    "rust-consumer-compatibility": _consumer_envelope,
+    "mutation-testing-baseline": build_mutation_testing_envelope,
 })
 
 # The same builders by the envelope kind they produce, so a package whose input
@@ -475,6 +503,8 @@ INPUT_KIND_ENVELOPE_BUILDERS: typ.Final = types.MappingProxyType({
     LINT_COVERAGE_ENVELOPE_KIND: _lint_coverage_envelope,
     WHITAKER_EXCLUSIONS_ENVELOPE_KIND: build_whitaker_exclusions_envelope,
     TEST_PARALLELISM_ENVELOPE_KIND: _test_parallelism_envelope,
+    CONSUMER_ENVELOPE_KIND: _consumer_envelope,
+    MUTATION_ENVELOPE_KIND: build_mutation_testing_envelope,
 })
 
 

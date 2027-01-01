@@ -586,6 +586,13 @@ actuators that remediate them. Each check ships as a lint rule package under
   reader's unit tests cover a declared builder, an undeclared spawn, a
   harness-only builder, a scratch crate that uses the harness, a trybuild
   suite, an unreadable spawn and a stale declaration.
+- [x] Ship the consumer declaration clause (FC-001,
+  `rust-consumer-compatibility`, DF12-156): every publicly distributed Rust
+  library declares `[package.metadata.df12.consumer]` and `rust-version`, as a
+  warning. Acceptance: behaviour scenarios cover compliant, internal, mixed,
+  undeclared and excepted repositories through the CLI.
+- [ ] Require the shared fresh-consumer check on pull requests, weekly and
+  before publishing (FC-002, FC-003, DF12-156), once the action has merged.
 - [x] Ship the pull-request run cancellation rule (RC-001, RC-002,
   `pr-run-cancellation`, leynos/concordat#388): every workflow triggered by
   `pull_request` or `pull_request_target` has a cancelling `concurrency` block,
@@ -625,15 +632,13 @@ actuators that remediate them. Each check ships as a lint rule package under
   flagged non-compliant; a commit SHA passes, and a tag passes only when an
   immutable-tag mechanism is explicitly verified. Semantic-version and
   major-version tags do not pass automatically.
-- [ ] Ship the mutation-testing rule package (MT-001): sensors for the
-  scheduled workflow calling the pinned shared mutation-testing workflow
-  without being merge-blocking; the mutation deploys the canonical workflow.
-  Acceptance: a repository without mutation testing raises the finding and the
-  deployed workflow passes `act` validation. Fixtures pinning the shared
-  mutation-testing workflow to a branch or mutable tag raise the finding; a
-  commit SHA passes, and a tag passes only when an immutable-tag mechanism is
-  explicitly verified. Semantic-version and major-version tags do not pass
-  automatically.
+- [x] Ship the mutation-testing rule package (MT-001,
+  `mutation-testing-baseline`, leynos/concordat#548): a repository with tested
+  Rust or Python source calls the pinned shared mutation-testing workflow on a
+  schedule and by hand, never for a pull request. Shipped at `warning` severity
+  and audit-only. Acceptance: fixtures cover compliant Rust, Python and both, a
+  missing call, branch and tag pins, no schedule, a pull-request trigger,
+  exemptions with and without a reason, and a nested manifest.
 
 ### 4.3. Enforce licensing integrity and toolchain baselines
 

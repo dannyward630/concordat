@@ -574,7 +574,7 @@ def _release_file_lock(lock_file: typ.BinaryIO) -> None:
 
 
 @contextlib.contextmanager
-def _ledger_lock(ledger_path: pathlib.Path) -> typ.Iterator[None]:
+def _ledger_lock(ledger_path: pathlib.Path) -> typ.Generator[None]:
     """Serialize sweep sessions that share the same canonical ledger path."""
     canonical_path = ledger_path.resolve()
     canonical_path.parent.mkdir(parents=True, exist_ok=True)

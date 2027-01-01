@@ -36,7 +36,7 @@ def _worker_context(
     command: list[str],
     repo_root: pathlib.Path,
     temp_dir: pathlib.Path,
-) -> typ.Iterator[subprocess.Popen[str]]:
+) -> typ.Generator[subprocess.Popen[str]]:
     """Start a worker with an independent temp directory and immediate cleanup."""
     with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed Python argv
         [*command, str(temp_dir / "ready")],

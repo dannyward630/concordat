@@ -126,22 +126,27 @@ def test_keyboard_interrupt_kills_a_descendant(
         "time.sleep(2)"
     )
 
+    interrupted_at: float | None = None
+
     def interrupt(_state: object) -> None:
         """Interrupt after the child has started and written its descendant PID."""
+        nonlocal interrupted_at
         deadline = time.monotonic() + 1
         while time.monotonic() < deadline and not descendant_pid_path.exists():
             time.sleep(0.01)
+        # Bound the cleanup time, not the potentially slow child startup.
+        interrupted_at = time.monotonic()
         raise KeyboardInterrupt
 
     monkeypatch.setattr(bounded_subprocess, "_finish_process", interrupt)
-    started = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
         bounded_subprocess.run_bounded(
             [sys.executable, "-c", code],
             timeout=5,
         )
 
-    assert time.monotonic() - started < 1
+    assert interrupted_at is not None
+    assert time.monotonic() - interrupted_at < 1
     descendant_pid = int(descendant_pid_path.read_text())
     assert not _process_is_running(descendant_pid)
 
